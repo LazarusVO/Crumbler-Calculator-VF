@@ -1,0 +1,2327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Charlie’s Baking Calculator</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="theme-color" content="#020617">
+
+  <!--
+    This is a consolidated single-file application implementing both the
+    recipe management panel and the sales panel for Charlie's baking
+    calculator.  Features include:
+
+    - A startup choice screen that lets the user choose between
+      working on recipes or sales.
+    - A dedicated recipes panel for browsing and editing recipes.
+      Recipes can be viewed as nicely formatted text in view mode or
+      edited via an interactive form in edit mode.  A toggle button
+      labeled “Edit recipe”/“Done” switches between these modes.  The
+      ingredients editor supports units for grams, kilograms, millilitres,
+      litres, teaspoons (tsp), tablespoons (tbsp) and pieces (pcs).
+    - A sales panel housing the existing quote calculator and orders
+      management UI.  Recipes created in the recipes panel are
+      automatically available here, and selecting a recipe here sets
+      the active recipe globally.
+    - A QR payment overlay that can be shown for orders.
+    - Persistent localStorage state keyed on
+      "charlie_baking_calculator_v4" that stores all recipes, orders
+      and UI settings, including recipe edit mode.
+
+    To use this file, place it alongside a 222×222 pixel PNG named
+    "payment-qr.png" (white on transparent) in the same directory.
+
+    Note: All dynamic behaviour (mode switching, rendering lists,
+    editing) is implemented in the script at the bottom of this file.
+    No external dependencies are required.
+  -->
+  <style>
+    :root {
+      --color-bg:#020617;--color-bg-soft:#1e293b;--color-card:#020617;
+      --color-text:#e5e7eb;--color-muted:#9ca3af;--color-accent:#f97316;
+      --color-accent-soft:rgba(249,115,22,.14);--color-danger:#ef4444;
+      --color-positive:#bbf7d0;--color-negative:#fecaca;
+      font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+      font-size:16px;color-scheme:light dark;
+      --bg:var(--color-bg);--bg-soft:var(--color-bg-soft);--card:var(--color-card);
+      --accent:var(--color-accent);--accent-soft:var(--color-accent-soft);
+      --text:var(--color-text);--muted:var(--color-muted);
+      --danger:var(--color-danger);--positive:var(--color-positive);
+      --negative:var(--color-negative);
+    }
+    *{box-sizing:border-box;}
+    body{
+      margin:0;padding:0;
+      background:radial-gradient(circle at top,var(--bg-soft) 0,var(--bg) 55%);
+      color:var(--text);
+    }
+    .app-shell{max-width:640px;margin:0 auto;padding:1rem 1rem 2.5rem;}
+    button{border-radius:999px;}
+    header{text-align:center;margin-bottom:.8rem;}
+    header h1{
+      font-size:1.5rem;letter-spacing:.08em;text-transform:uppercase;
+      margin:0 0 .25rem;
+    }
+    .header-row{
+      display:flex;
+      justify-content:center;
+      gap:.5rem;
+      align-items:center;
+    }
+    .pill-bar{
+      display:inline-flex;gap:.4rem;border-radius:999px;
+      padding:.25rem .7rem;background:rgba(15,23,42,.7);
+      border:1px solid rgba(148,163,184,.35);margin-top:.25rem;
+      font-size:.7rem;color:var(--muted);
+    }
+    .header-recipes-btn{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.6);
+      background:radial-gradient(circle at top left,#111827,#020617);
+      color:var(--text);
+      padding:.3rem .8rem;
+      font-size:.75rem;
+      cursor:pointer;
+      min-height:0;
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      margin-top:.25rem;
+      transition:box-shadow .14s ease,filter .14s ease,transform .14s ease;
+    }
+    .header-recipes-btn:hover{
+      box-shadow:0 8px 18px rgba(0,0,0,.45);
+      filter:brightness(1.05);
+      transform:translateY(-1px);
+    }
+    /* Sections */
+    .section{
+      background:linear-gradient(135deg,rgba(15,23,42,.96),rgba(15,23,42,.98));
+      border-radius:1rem;padding:.9rem .9rem .8rem;margin-bottom:.8rem;
+      border:1px solid rgba(15,23,42,1);box-shadow:0 18px 40px rgba(0,0,0,.55);
+    }
+    .section-header{
+      display:flex;align-items:center;justify-content:space-between;
+      margin-bottom:.6rem;
+    }
+    .section-title{
+      font-size:.95rem;font-weight:600;letter-spacing:.04em;
+      text-transform:uppercase;color:var(--text);
+    }
+    #simple-section .section-title{font-size:1.05rem;letter-spacing:.05em;}
+    #simple-section{margin-top:.3rem;}
+    label{
+      display:block;font-size:.85rem;margin-bottom:.2rem;color:var(--text);
+    }
+    .field-row{margin-bottom:.6rem;}
+    input[type=number],input[type=text],select,textarea{
+      width:100%;padding:.55rem .7rem;border-radius:.7rem;
+      border:1px solid rgba(55,65,81,.95);background:rgba(15,23,42,.96);
+      color:var(--text);font-size:.9rem;outline:none;
+      -webkit-appearance:none;appearance:none;
+      transition:border-color .12s ease,box-shadow .12s ease,transform .12s ease;
+    }
+    textarea{resize:vertical;min-height:2.5rem;}
+    #apply-target-margin{
+      width:100%;padding:.55rem .7rem;border-radius:.9rem;
+      border:1px solid rgba(249,115,22,.85);
+      background:radial-gradient(circle at top left,var(--accent-soft),rgba(15,23,42,.98));
+      color:#fbbf24;font-size:.9rem;font-weight:600;cursor:pointer;
+      box-shadow:0 0 0 1px rgba(249,115,22,.45);
+      transition:box-shadow .14s ease,transform .14s ease,filter .14s ease;
+    }
+    #apply-target-margin:hover{
+      box-shadow:0 0 0 1px rgba(249,115,22,.9),0 10px 24px rgba(0,0,0,.65);
+      transform:translateY(-1px);
+      filter:brightness(1.05);
+    }
+    input:focus,select:focus,textarea:focus{
+      border-color:var(--accent);
+      box-shadow:0 0 0 1px rgba(249,115,22,.6);
+    }
+    input:hover,select:hover,textarea:hover{
+      border-color:rgba(249,115,22,.7);
+      box-shadow:0 0 0 1px rgba(249,115,22,.45);transform:translateY(-1px);
+    }
+    input::placeholder,textarea::placeholder{color:rgba(148,163,184,.8);}    
+    .inline-inputs{
+      display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.65rem;
+    }
+    .top-grid{
+      display:flex;flex-wrap:wrap;gap:.8rem;align-items:flex-start;
+      justify-content:space-between;
+    }
+    .top-left{flex:1 1 260px;}
+    .top-left-row{
+      display:flex;
+      gap:.55rem;
+      align-items:center;
+    }
+    .top-left-row select{
+      flex:1 1 auto;
+      max-width:100%;
+    }
+    /* select + cog combo */
+    .recipe-select-wrap{
+      position:relative;
+      flex:1 1 auto;
+    }
+    .recipe-select-wrap select{
+      width:100%;
+      padding-right:2.2rem; /* space for cog */
+    }
+    .secondary-actions,
+    .recipes-go-sales-btn,
+    .startup-choice-btn{
+      border-radius:999px;
+    }
+    .secondary-actions{
+      display:flex;
+      gap:.35rem;
+      margin-top:.4rem;
+      flex-wrap:wrap;
+    }
+    .secondary-actions button,
+    .recipes-go-sales-btn,
+    .startup-choice-btn{
+      border-radius:999px;border:1px solid rgba(148,163,184,.6);
+      background:radial-gradient(circle at top left,#111827,#020617);
+      color:var(--text);padding:.5rem .9rem;font-size:.85rem;
+      display:inline-flex;align-items:center;justify-content:center;
+      gap:.25rem;cursor:pointer;min-height:2.4rem;
+      transition:box-shadow .14s ease,filter .14s ease,transform .14s ease;
+    }
+    button:hover{
+      box-shadow:0 8px 18px rgba(0,0,0,.45);
+      filter:brightness(1.05);transform:translateY(-1px);
+    }
+    button.danger{
+      border-color:rgba(248,113,113,.7);color:#fecaca;
+    }
+    button:active{
+      transform:translateY(1px);box-shadow:0 2px 6px rgba(0,0,0,.4);
+    }
+    .mode-switch{
+      display:inline-flex;padding:.15rem;border-radius:999px;
+      background:rgba(15,23,42,.9);border:1px solid rgba(148,163,184,.35);
+      position:relative;overflow:hidden;
+    }
+    .mode-switch::before{
+      content:"";position:absolute;top:3px;bottom:3px;left:3px;
+      width:calc(50% - 3px);border-radius:999px;
+      background:radial-gradient(circle at top left,var(--accent-soft),rgba(15,23,42,.98));
+      border:1px solid rgba(249,115,22,.85);
+      transform:translateX(0%);transition:transform .22s ease-out;
+      pointer-events:none;
+    }
+    body[data-main=orders] .mode-switch::before{transform:translateX(100%);}
+    .mode-btn{
+      border-radius:999px;border:none;background:transparent;
+      padding:.4rem 1rem;font-size:.85rem;color:var(--muted);
+      min-height:2.3rem;cursor:pointer;position:relative;z-index:1;
+      transition:color .18s ease-out;
+    }
+    .mode-btn.active{color:#fbbf24;}
+    .fees-toggle{
+      display:inline-flex;align-items:center;gap:.45rem;
+      font-size:.8rem;color:var(--muted);
+    }
+    .switch{position:relative;display:inline-block;width:40px;height:22px;}
+    .switch input{opacity:0;width:0;height:0;}
+    .slider{
+      position:absolute;cursor:pointer;inset:0;background-color:#0f172a;
+      border-radius:999px;border:1px solid rgba(148,163,184,.5);
+      transition:.2s;
+    }
+    .slider:before{
+      position:absolute;content:"";height:16px;width:16px;left:3px;bottom:2px;
+      background-color:#e5e7eb;border-radius:50%;transition:.2s;
+    }
+    .switch input:checked + .slider{
+      background-color:rgba(249,115,22,.2);
+      border-color:rgba(249,115,22,.9);
+    }
+    .switch input:checked + .slider:before{
+      transform:translateX(16px);background-color:#fed7aa;
+    }
+    .results-grid{
+      display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:.6rem;margin-top:.3rem;
+    }
+    .result-card{
+      border-radius:.8rem;padding:.6rem .7rem;
+      background:radial-gradient(circle at top left,#020617,#020617);
+      border:1px solid rgba(31,41,55,.95);
+    }
+    .result-label{font-size:.72rem;color:var(--muted);margin-bottom:.1rem;}
+    .result-value{font-size:1rem;font-weight:600;}
+    .result-highlight{
+      background:radial-gradient(circle at top left,var(--accent-soft),rgba(15,23,42,.98));
+      border-color:rgba(249,115,22,.8);
+    }
+    .result-value.positive{color:var(--positive);}    
+    .result-value.negative{color:var(--negative);}
+    #simple-total-price,#simple-piece-total-price{font-size:1.15rem;}
+    .result-card-header{
+      display:flex;
+      justify-content:space-between;
+      align-items:baseline;
+      margin-bottom:.1rem;
+    }
+    .result-double{
+      display:flex;
+      flex-wrap:wrap;
+      gap:.35rem;
+      align-items:baseline;
+    }
+    .result-original{
+      font-size:.9rem;
+      color:rgba(148,163,184,.7);
+      text-decoration:line-through;
+    }
+    .result-discounted{
+      color:var(--negative);
+    }
+    .discount-pill{
+      border-radius:999px;
+      padding:.1rem .45rem;
+      font-size:.7rem;
+      border:1px solid rgba(248,113,113,.8);
+      background:rgba(127,29,29,.35);
+      color:var(--negative);
+      white-space:nowrap;
+    }
+    .discount-grid{
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:.7rem;
+      margin-top:.35rem;
+    }
+    .discount-card{
+      border-radius:.9rem;
+      padding:.55rem .6rem .55rem;
+      background:radial-gradient(circle at top left,#020617,#020617);
+      border:1px solid rgba(31,41,55,.95);
+    }
+    .discount-header{
+      display:flex;
+      justify-content:space-between;
+      font-size:.7rem;
+      text-transform:uppercase;
+      letter-spacing:.08em;
+      color:var(--muted);
+      margin-bottom:.35rem;
+    }
+    .discount-row{
+      display:grid;
+      grid-template-columns:repeat(2,minmax(0,1fr));
+      gap:.35rem;
+      margin-bottom:.3rem;
+    }
+    .discount-row:last-child{margin-bottom:0;}
+    .save-status{
+      margin-top:.75rem;font-size:.7rem;color:var(--muted);
+      display:flex;align-items:center;gap:.3rem;
+    }
+    .save-dot{
+      width:7px;height:7px;border-radius:999px;background:#22c55e;
+      opacity:0;transform:scale(.6);
+      transition:opacity .2s ease,transform .2s ease;
+    }
+    .save-dot.visible{opacity:1;transform:scale(1);}  
+    .error-text{font-size:.72rem;color:var(--negative);margin-top:.2rem;}
+    .metric-row{
+      display:flex;justify-content:space-between;font-size:.78rem;
+      padding:.15rem 0;color:var(--muted);
+    }
+    .metric-row strong{color:var(--text);}    
+    .spacer-xs{height:.2rem;}
+    .margin-pill{
+      display:inline-flex;align-items:center;gap:.35rem;
+      border-radius:999px;padding:.2rem .6rem;
+      background:rgba(15,23,42,.9);
+      border:1px solid rgba(148,163,184,.6);font-size:.75rem;
+    }
+    .margin-label{color:var(--muted);}    
+    .margin-value{font-weight:600;}
+    body[data-main=quote] #orders-mode{display:none;}
+    body[data-main=orders] #quote-mode{display:none;}
+    .hidden{display:none!important;}
+    /* Orders UI */
+    #orders-mode{margin-top:.3rem;}
+    .orders-subtitle{
+      font-size:.75rem;
+      color:var(--muted);
+    }
+    .orders-list{
+      display:flex;
+      flex-direction:column;
+      gap:.5rem;
+      margin-top:.4rem;
+    }
+    .orders-empty{
+      font-size:.8rem;
+      color:var(--muted);
+    }
+    .order-card{
+      display:flex;
+      justify-content:space-between;
+      align-items:flex-start;
+      gap:.5rem;
+      padding:.55rem .6rem;
+      border-radius:.8rem;
+      background:radial-gradient(circle at top left,#020617,#020617);
+      border:1px solid rgba(31,41,55,.95);
+      font-size:.8rem;
+    }
+    .order-title{
+      font-weight:600;
+      margin-bottom:.15rem;
+    }
+    .order-meta{
+      color:var(--muted);
+      font-size:.78rem;
+    }
+    .order-actions{
+      display:flex;
+      flex-direction:column;
+      align-items:flex-end;
+      gap:.3rem;
+    }
+    .order-status-pill{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.6);
+      background:radial-gradient(circle at top left,#111827,#020617);
+      color:var(--text);
+      padding:.25rem .6rem;
+      font-size:.75rem;
+      cursor:pointer;
+      min-height:0;
+    }
+    .order-status-pending{
+      border-color:rgba(234,179,8,.7);
+      color:#facc15;
+    }
+    .order-status-paid{
+      border-color:rgba(34,197,94,.7);
+      color:#bbf7d0;
+    }
+    .order-status-completed{
+      border-color:rgba(59,130,246,.7);
+      color:#bfdbfe;
+    }
+    .order-delete-btn{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.4);
+      background:transparent;
+      color:var(--muted);
+      padding:.15rem .45rem;
+      font-size:.75rem;
+      cursor:pointer;
+      min-height:0;
+    }
+    .order-delete-btn:hover{
+      color:var(--negative);
+      border-color:rgba(248,113,113,.7);
+    }
+    .order-qr-btn{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.6);
+      background:radial-gradient(circle at top left,#111827,#020617);
+      color:var(--text);
+      padding:.2rem .7rem;
+      font-size:.75rem;
+      cursor:pointer;
+      min-height:0;
+    }
+    .save-order-row{
+      margin-top:1rem;
+      text-align:right;
+    }
+    #save-order-btn{
+      border-radius:999px;
+      border:1px solid rgba(249,115,22,.85);
+      background:radial-gradient(circle at top left,var(--accent-soft),rgba(15,23,42,.98));
+      color:#fed7aa;
+      padding:.5rem .9rem;
+      font-size:.85rem;
+      font-weight:600;
+      cursor:pointer;
+      box-shadow:0 0 0 1px rgba(249,115,22,.45);
+      transition:box-shadow .14s ease,transform .14s ease,filter .14s ease;
+    }
+    #save-order-btn:hover{
+      box-shadow:0 0 0 1px rgba(249,115,22,.9),0 10px 24px rgba(0,0,0,.65);
+      transform:translateY(-1px);
+      filter:brightness(1.05);
+    }
+    /* Setup icon */
+    .setup-icon-btn{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.5);
+      background:radial-gradient(circle at top left,#111827,#020617);
+      color:var(--muted);
+      padding:.15rem .4rem;
+      font-size:.8rem;
+      cursor:pointer;
+      min-height:0;
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      position:absolute;
+      right:.4rem;
+      top:50%;
+      transform:translateY(-50%);
+    }
+    .setup-icon-btn.active{
+      border-color:rgba(249,115,22,.85);
+      color:#fed7aa;
+      box-shadow:0 0 0 1px rgba(249,115,22,.45);
+    }
+    .setup-icon-btn:hover{
+      transform:translateY(-50%);
+      box-shadow:0 0 0 1px rgba(249,115,22,.45);
+      filter:brightness(1.05);
+    }
+    .setup-icon-btn:active{
+      transform:translateY(-50%);
+      box-shadow:0 0 0 1px rgba(249,115,22,.6);
+    }
+    .add-order-row,
+    .add-recipe-row,
+    .add-ingredient-row{
+      margin-top:.7rem;
+      text-align:center;
+    }
+    .add-order-bubble{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.6);
+      background:radial-gradient(circle at top left,#111827,#020617);
+      color:var(--text);
+      padding:.4rem 1rem;
+      font-size:.85rem;
+      cursor:pointer;
+      min-height:0;
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      gap:.25rem;
+    }
+    .add-order-bubble:hover{
+      box-shadow:0 8px 18px rgba(0,0,0,.45);
+      filter:brightness(1.05);
+      transform:translateY(-1px);
+    }
+    /* Startup screen */
+    #startup-section .startup-buttons{
+      display:flex;
+      flex-direction:column;
+      gap:.55rem;
+      margin-top:.5rem;
+    }
+    .startup-choice-btn{
+      width:100%;
+      justify-content:center;
+    }
+    .startup-last-text{
+      margin-top:.6rem;
+      font-size:.75rem;
+      color:var(--muted);
+      text-align:center;
+    }
+    /* Panel visibility */
+    body[data-panel=startup] #startup-section{display:block;}
+    body[data-panel=startup] #recipes-panel,
+    body[data-panel=startup] #sales-panel{display:none;}
+    body[data-panel=recipes] #startup-section{display:none;}
+    body[data-panel=recipes] #recipes-panel{display:block;}
+    body[data-panel=recipes] #sales-panel{display:none;}
+    body[data-panel=sales] #startup-section{display:none;}
+    body[data-panel=sales] #recipes-panel{display:none;}
+    body[data-panel=sales] #sales-panel{display:block;}
+    /* Recipes panel */
+    .recipes-subtitle{
+      font-size:.75rem;
+      color:var(--muted);
+    }
+    .recipes-list{
+      display:flex;
+      flex-direction:column;
+      gap:.5rem;
+      margin-top:.4rem;
+    }
+    .recipe-card{
+      padding:.55rem .6rem;
+      border-radius:.8rem;
+      background:radial-gradient(circle at top left,#020617,#020617);
+      border:1px solid rgba(31,41,55,.95);
+      font-size:.8rem;
+      display:flex;
+      justify-content:space-between;
+      align-items:flex-start;
+      gap:.5rem;
+      cursor:pointer;
+    }
+    .recipe-main{flex:1;}
+    .recipe-title{
+      font-weight:600;
+      margin-bottom:.15rem;
+    }
+    .recipe-meta{
+      color:var(--muted);
+      font-size:.78rem;
+    }
+    .recipe-metric-pill{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.6);
+      padding:.25rem .55rem;
+      font-size:.75rem;
+    }
+    .recipe-detail-header-left{
+      font-size:.8rem;
+      color:var(--muted);
+      cursor:pointer;
+      background:none;
+      border:none;
+      padding:0;
+    }
+    .recipe-detail-title{
+      font-size:1rem;
+      font-weight:600;
+      margin-bottom:.5rem;
+    }
+    .ingredients-list{
+      display:flex;
+      flex-direction:column;
+      gap:.45rem;
+      margin-top:.3rem;
+    }
+    .ingredient-row{
+      border-radius:.7rem;
+      padding:.45rem .5rem;
+      background:radial-gradient(circle at top left,#020617,#020617);
+      border:1px solid rgba(31,41,55,.95);
+    }
+    .ingredient-main-row{
+      display:grid;
+      grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto;
+      gap:.35rem;
+      align-items:center;
+      margin-bottom:.25rem;
+    }
+    .ingredient-note{
+      font-size:.75rem;
+    }
+    .ingredient-delete-btn{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.4);
+      background:transparent;
+      color:var(--muted);
+      padding:.15rem .4rem;
+      font-size:.75rem;
+      cursor:pointer;
+      min-height:0;
+    }
+    .ingredient-delete-btn:hover{
+      color:var(--negative);
+      border-color:rgba(248,113,113,.7);
+    }
+    .recipe-open-sales-btn{
+      width:100%;
+      margin-top:.7rem;
+      border-radius:999px;
+      border:1px solid rgba(249,115,22,.85);
+      background:radial-gradient(circle at top left,var(--accent-soft),rgba(15,23,42,.98));
+      color:#fed7aa;
+      padding:.5rem .9rem;
+      font-size:.85rem;
+      font-weight:600;
+      cursor:pointer;
+      box-shadow:0 0 0 1px rgba(249,115,22,.45);
+      transition:box-shadow .14s ease,transform .14s ease,filter .14s ease;
+    }
+    .recipe-open-sales-btn:hover{
+      box-shadow:0 0 0 1px rgba(249,115,22,.9),0 10px 24px rgba(0,0,0,.65);
+      transform:translateY(-1px);
+      filter:brightness(1.05);
+    }
+    .recipe-detail-header-right{
+      display:flex;
+      gap:.4rem;
+    }
+    /* View mode summary styling */
+    .recipe-view-summary{
+      font-size:.9rem;
+      color:var(--muted);
+      margin-bottom:.6rem;
+    }
+    .recipe-view-ingredients{
+      font-size:.85rem;
+      line-height:1.3;
+    }
+    .recipe-view-ingredients ul{
+      margin:0; padding-left:1.1rem;
+    }
+    .recipe-view-ingredients li{
+      margin-bottom:.35rem;
+    }
+    /* QR overlay */
+    .qr-overlay{
+      position:fixed;
+      inset:0;
+      background:rgba(15,23,42,.88);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      z-index:50;
+    }
+    .qr-overlay.hidden{display:none;}
+    .qr-card{
+      background:radial-gradient(circle at top left,#020617,#020617);
+      border-radius:1rem;
+      padding:1rem 1.2rem 1.1rem;
+      border:1px solid rgba(148,163,184,.7);
+      box-shadow:0 20px 45px rgba(0,0,0,.7);
+      max-width:320px;
+      width:90%;
+      text-align:center;
+    }
+    .qr-title{
+      font-size:.95rem;
+      font-weight:600;
+      margin-bottom:.6rem;
+    }
+    .qr-img-wrap{
+      padding:.5rem;
+      border-radius:.9rem;
+      background:radial-gradient(circle at top,#020617,#020617);
+      border:1px solid rgba(31,41,55,.95);
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      margin-bottom:.6rem;
+    }
+    .qr-img-wrap img{
+      max-width:222px;
+      max-height:222px;
+      width:222px;
+      height:222px;
+    }
+    .qr-close-btn{
+      border-radius:999px;
+      border:1px solid rgba(148,163,184,.6);
+      background:transparent;
+      color:var(--text);
+      padding:.35rem .9rem;
+      font-size:.85rem;
+      cursor:pointer;
+      min-height:0;
+    }
+    .qr-hint{
+      font-size:.75rem;
+      color:var(--muted);
+      margin-top:.45rem;
+    }
+  </style>
+</head>
+<body data-main="quote" data-panel="startup">
+  <div class="app-shell">
+    <header>
+      <h1>Charlie’s Baking Calculator</h1>
+      <div class="header-row">
+        <div class="pill-bar"><span>Offline</span><span>Saved on this phone</span></div>
+        <button id="header-recipes-btn" type="button" class="header-recipes-btn">Recipes</button>
+      </div>
+    </header>
+    <!-- Startup panel -->
+    <section class="section" id="startup-section">
+      <div class="section-header">
+        <div class="section-title">Start</div>
+      </div>
+      <p style="font-size:.85rem;color:var(--muted);margin:0 0 .6rem;">
+        What do you want to work on?
+      </p>
+      <div class="startup-buttons">
+        <button id="startup-recipes-btn" type="button" class="startup-choice-btn">Recipes</button>
+        <button id="startup-sales-btn" type="button" class="startup-choice-btn">Sales</button>
+      </div>
+      <div id="startup-last-text" class="startup-last-text"></div>
+    </section>
+    <!-- Recipes panel -->
+    <div id="recipes-panel">
+      <section class="section" id="recipes-header-section">
+        <div class="section-header">
+          <div class="section-title">Recipes</div>
+          <button type="button" id="recipes-go-sales-btn" class="recipes-go-sales-btn">Go to Sales</button>
+        </div>
+      </section>
+      <section class="section" id="recipes-list-section">
+        <div class="section-header">
+          <div class="section-title">Recipe list</div>
+          <div class="recipes-subtitle">Tap a recipe to view details</div>
+        </div>
+        <div id="recipes-list" class="recipes-list"></div>
+        <div class="add-recipe-row">
+          <button id="add-recipe-btn" type="button" class="add-order-bubble">+ New recipe</button>
+        </div>
+      </section>
+      <section class="section hidden" id="recipe-detail-section">
+        <div class="section-header">
+          <button type="button" id="recipes-back-btn" class="recipe-detail-header-left">&larr; All recipes</button>
+          <div class="recipe-detail-header-right">
+            <button type="button" id="recipe-edit-toggle-btn" class="recipes-go-sales-btn">Edit recipe</button>
+            <button type="button" id="recipe-rename-btn" class="recipes-go-sales-btn">Rename</button>
+          </div>
+        </div>
+        <div id="recipe-detail-title" class="recipe-detail-title"></div>
+        <!-- Containers for view and edit modes -->
+        <div id="recipe-detail-view"></div>
+        <div id="recipe-detail-edit"></div>
+        <button type="button" id="recipe-open-sales-btn" class="recipe-open-sales-btn">Open in Sales panel</button>
+      </section>
+    </div>
+    <!-- Sales panel (existing app) -->
+    <div id="sales-panel">
+      <section class="section" id="top-section">
+        <div class="top-grid">
+          <div class="top-left">
+            <label for="product-select">Recipe</label>
+            <div class="top-left-row">
+              <div class="recipe-select-wrap">
+                <select id="product-select"></select>
+                <button id="setup-icon-btn" type="button" class="setup-icon-btn" aria-label="Recipe setup">⚙</button>
+              </div>
+              <div class="mode-switch">
+                <button type="button" class="mode-btn active" id="mode-quote-btn">Quote</button>
+                <button type="button" class="mode-btn" id="mode-orders-btn">Orders</button>
+              </div>
+            </div>
+            <div class="top-secondary-row">
+              <div class="secondary-actions">
+                <button id="new-product-btn" type="button">New recipe</button>
+                <button id="rename-product-btn" type="button">Rename</button>
+                <button id="delete-product-btn" class="danger" type="button">Delete</button>
+              </div>
+              <div class="fees-toggle">
+                <label class="switch">
+                  <input type="checkbox" id="include-fees-toggle" />
+                  <span class="slider"></span>
+                </label>
+                <span>Fees &amp; delivery</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+      <div id="quote-mode">
+        <div id="simple-mode">
+          <section class="section" id="simple-section">
+            <div class="section-header">
+              <div class="section-title">Quick quote</div>
+              <div class="margin-pill">
+                <span class="margin-label">Margin</span>
+                <span id="simple-target-margin-display" class="margin-value">0%</span>
+              </div>
+            </div>
+            <!-- BOXES -->
+            <div class="field-row">
+              <label for="simple-qty-box">Order boxes</label>
+              <input id="simple-qty-box" type="number" min="0" inputmode="decimal" placeholder="e.g. 3" />
+            </div>
+            <div class="results-grid" style="margin-top:.5rem">
+              <div class="result-card">
+                <div class="result-label">Price per box</div>
+                <div id="simple-display-price-per-box" class="result-value">£0.00</div>
+              </div>
+              <div class="result-card result-highlight">
+                <div class="result-label">Profit (these boxes)</div>
+                <div class="result-double">
+                  <span id="simple-profit-order-original" class="result-original hidden">£0.00</span>
+                  <span id="simple-profit-order" class="result-value">£0.00</span>
+                </div>
+              </div>
+            </div>
+            <div class="result-card result-highlight" style="margin-top:.5rem">
+              <div class="result-card-header">
+                <div class="result-label">Total price</div>
+                <div id="simple-box-discount-pill" class="discount-pill hidden"></div>
+              </div>
+              <div class="result-double">
+                <span id="simple-total-price-original" class="result-original hidden">£0.00</span>
+                <span id="simple-total-price" class="result-value">£0.00</span>
+              </div>
+            </div>
+            <!-- PIECES -->
+            <div class="field-row" style="margin-top:.9rem">
+              <label for="simple-qty-piece">Order pieces</label>
+              <input id="simple-qty-piece" type="number" min="0" inputmode="decimal" placeholder="e.g. 12" />
+            </div>
+            <div class="results-grid" style="margin-top:.5rem">
+              <div class="result-card">
+                <div class="result-label">Price per piece</div>
+                <div id="simple-display-price-per-piece" class="result-value">£0.00</div>
+              </div>
+              <div class="result-card result-highlight">
+                <div class="result-label">Profit (these pieces)</div>
+                <div class="result-double">
+                  <span id="simple-piece-profit-original" class="result-original hidden">£0.00</span>
+                  <span id="simple-piece-profit-total" class="result-value">£0.00</span>
+                </div>
+              </div>
+            </div>
+            <div class="result-card result-highlight" style="margin-top:.5rem">
+              <div class="result-card-header">
+                <div class="result-label">Total price</div>
+                <div id="simple-piece-discount-pill" class="discount-pill hidden"></div>
+              </div>
+              <div class="result-double">
+                <span id="simple-piece-total-price-original" class="result-original hidden">£0.00</span>
+                <span id="simple-piece-total-price" class="result-value">£0.00</span>
+              </div>
+            </div>
+            <div class="save-order-row">
+              <button id="save-order-btn" type="button">Save as order</button>
+            </div>
+          </section>
+        </div>
+        <div id="advanced-mode">
+          <section class="section" id="batch-section">
+            <div class="section-header">
+              <div class="section-title">Batch size</div>
+            </div>
+            <div class="inline-inputs">
+              <div class="field-row">
+                <label for="pieces-per-batch">Pieces per batch</label>
+                <input id="pieces-per-batch" type="number" min="0" inputmode="decimal" placeholder="e.g. 40" />
+              </div>
+              <div class="field-row">
+                <label for="units-per-box">Pieces per box</label>
+                <input id="units-per-box" type="number" min="1" inputmode="decimal" placeholder="e.g. 10" />
+              </div>
+            </div>
+            <div class="field-row">
+              <label for="waste-percent">Waste (%)</label>
+              <input id="waste-percent" type="number" min="0" max="100" inputmode="decimal" placeholder="0" />
+            </div>
+            <div class="metric-row">
+              <span>Sellable pieces</span>
+              <span><strong id="sellable-pieces-display">0</strong></span>
+            </div>
+            <div class="metric-row">
+              <span>Boxes per batch</span>
+              <span><strong id="boxes-per-batch-display">0</strong></span>
+            </div>
+          </section>
+          <section class="section" id="costs-section">
+            <div class="section-header">
+              <div class="section-title">Costs per batch</div>
+            </div>
+            <div class="field-row">
+              <label for="ingredient-cost">Ingredients</label>
+              <input id="ingredient-cost" type="number" min="0" step="0.01" inputmode="decimal" />
+            </div>
+            <div class="field-row">
+              <label for="extras-cost">Extras</label>
+              <input id="extras-cost" type="number" min="0" step="0.01" inputmode="decimal" />
+            </div>
+            <div class="field-row">
+              <label for="packaging-cost">Packaging</label>
+              <input id="packaging-cost" type="number" min="0" step="0.01" inputmode="decimal" />
+            </div>
+          </section>
+          <section class="section" id="fees-section">
+            <div class="section-header">
+              <div class="section-title">Fees &amp; delivery</div>
+            </div>
+            <div class="inline-inputs">
+              <div class="field-row">
+                <label for="fee-percent">Card fee (%)</label>
+                <input id="fee-percent" type="number" min="0" step="0.01" inputmode="decimal" />
+              </div>
+              <div class="field-row">
+                <label for="fee-fixed">Fixed fee</label>
+                <input id="fee-fixed" type="number" min="0" step="0.01" inputmode="decimal" />
+              </div>
+            </div>
+            <div class="inline-inputs">
+              <div class="field-row">
+                <label for="delivery-cost">Delivery cost</label>
+                <input id="delivery-cost" type="number" min="0" step="0.01" inputmode="decimal" />
+              </div>
+              <div class="field-row">
+                <label for="delivery-price">Delivery price</label>
+                <input id="delivery-price" type="number" min="0" step="0.01" inputmode="decimal" />
+              </div>
+            </div>
+          </section>
+          <section class="section" id="pricing-section">
+            <div class="section-header">
+              <div class="section-title">Price &amp; margin</div>
+            </div>
+            <div class="inline-inputs">
+              <div class="field-row">
+                <label for="price-per-box">Price per box</label>
+                <input id="price-per-box" type="number" min="0" step="0.01" inputmode="decimal" />
+              </div>
+              <div class="field-row">
+                <label for="price-per-piece-override">Price per piece</label>
+                <input id="price-per-piece-override" type="number" min="0" step="0.01" inputmode="decimal" placeholder="Auto from box" />
+              </div>
+            </div>
+            <div class="inline-inputs">
+              <div class="field-row">
+                <label for="target-margin">Target margin (%)</label>
+                <input id="target-margin" type="number" min="0" max="95" step="0.1" inputmode="decimal" />
+              </div>
+              <div class="field-row">
+                <label>&nbsp;</label>
+                <button id="apply-target-margin" type="button">Set price from margin</button>
+              </div>
+            </div>
+            <div class="field-row">
+              <label>Discount steps</label>
+              <div class="discount-grid">
+                <div class="discount-card">
+                  <div class="discount-header">
+                    <span>Boxes</span><span>Qty / % off</span>
+                  </div>
+                  <div class="discount-row">
+                    <input id="box-discount-min-1" type="number" min="0" inputmode="decimal" placeholder="Min qty" />
+                    <input id="box-discount-rate-1" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="% off" />
+                  </div>
+                  <div class="discount-row">
+                    <input id="box-discount-min-2" type="number" min="0" inputmode="decimal" placeholder="Min qty" />
+                    <input id="box-discount-rate-2" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="% off" />
+                  </div>
+                  <div class="discount-row">
+                    <input id="box-discount-min-3" type="number" min="0" inputmode="decimal" placeholder="Min qty" />
+                    <input id="box-discount-rate-3" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="% off" />
+                  </div>
+                </div>
+                <div class="discount-card">
+                  <div class="discount-header">
+                    <span>Pieces</span><span>Qty / % off</span>
+                  </div>
+                  <div class="discount-row">
+                    <input id="piece-discount-min-1" type="number" min="0" inputmode="decimal" placeholder="Min qty" />
+                    <input id="piece-discount-rate-1" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="% off" />
+                  </div>
+                  <div class="discount-row">
+                    <input id="piece-discount-min-2" type="number" min="0" inputmode="decimal" placeholder="Min qty" />
+                    <input id="piece-discount-rate-2" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="% off" />
+                  </div>
+                  <div class="discount-row">
+                    <input id="piece-discount-min-3" type="number" min="0" inputmode="decimal" placeholder="Min qty" />
+                    <input id="piece-discount-rate-3" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="% off" />
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="margin-error" class="error-text" style="display:none"></div>
+          </section>
+          <section class="section" id="results-section">
+            <div class="section-header">
+              <div class="section-title">Recipe metrics</div>
+            </div>
+            <div class="results-grid">
+              <div class="result-card">
+                <div class="result-label">Cost per box</div>
+                <div id="cost-per-box" class="result-value">£0.00</div>
+              </div>
+              <div class="result-card result-highlight">
+                <div class="result-label">Profit per box</div>
+                <div id="profit-per-box" class="result-value positive">£0.00</div>
+              </div>
+              <div class="result-card">
+                <div class="result-label">Margin per box</div>
+                <div id="margin-percent" class="result-value">0%</div>
+              </div>
+              <div class="result-card">
+                <div class="result-label">Profit per batch</div>
+                <div id="profit-per-batch" class="result-value">£0.00</div>
+              </div>
+            </div>
+            <div class="spacer-xs"></div>
+            <div class="metric-row">
+              <span>Cost per piece</span>
+              <span><strong id="cost-per-piece">£0.00</strong></span>
+            </div>
+            <div class="metric-row">
+              <span>Net revenue per box</span>
+              <span><strong id="net-revenue-per-box">£0.00</strong></span>
+            </div>
+            <div class="metric-row">
+              <span>Profit per piece</span>
+              <span><strong id="profit-per-piece">£0.00</strong></span>
+            </div>
+            <div class="metric-row">
+              <span>Boxes per batch</span>
+              <span><strong id="metric-boxes-per-batch">0</strong></span>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div id="orders-mode">
+        <section class="section" id="orders-section">
+          <div class="section-header">
+            <div class="section-title">Orders</div>
+            <div class="orders-subtitle">Saved on this phone · Not accounting</div>
+          </div>
+          <div id="orders-list" class="orders-list"></div>
+          <div class="add-order-row">
+            <button id="add-order-manual-btn" type="button" class="add-order-bubble">+ Add order</button>
+          </div>
+        </section>
+      </div>
+    </div>
+    <div class="save-status">
+      <div id="save-dot" class="save-dot"></div>
+      <span id="save-text">All changes saved on this phone</span>
+    </div>
+  </div>
+  <!-- QR overlay -->
+  <div id="qr-overlay" class="qr-overlay hidden">
+    <div class="qr-card">
+      <div class="qr-title">Payment QR</div>
+      <div class="qr-img-wrap">
+        <img src="payment-qr.png" alt="Payment QR code" />
+      </div>
+      <button type="button" id="qr-close-btn" class="qr-close-btn">Close</button>
+      <div class="qr-hint">Show this code to the customer so they can pay.</div>
+    </div>
+  </div>
+  <script>
+  (function(){
+    const STORAGE_KEY = "charlie_baking_calculator_v4";
+    let state = {
+      products: [],
+      orders: [],
+      ui: {
+        selected:null,
+        main:"quote",
+        fees:false,
+        sQty:0,
+        sPieceQty:0,
+        showSetup:false,
+        mainPanel:"startup",
+        lastPanel:null,
+        showRecipeDetail:false,
+        recipeEditMode:false
+      }
+    };
+    function num(id){
+      const el = document.getElementById(id);
+      if(!el) return 0;
+      const n = parseFloat((el.value || "").replace(",","."));
+      return isNaN(n) ? 0 : n;
+    }
+    function money(n){
+      return !isFinite(n) ? "£0.00" : "£" + n.toFixed(2);
+    }
+    function percent(n){
+      return !isFinite(n) ? "0%" : n.toFixed(1).replace(/\.0$/,"") + "%";
+    }
+    function discountRate(q,steps){
+      if(!steps || !steps.length || q<=0) return 0;
+      let r = 0;
+      for(let i=0;i<steps.length;i++){
+        const s = steps[i] || [0,0];
+        const min = Number(s[0]) || 0;
+        const pct = Number(s[1]) || 0;
+        if(q >= min && pct > r) r = pct;
+      }
+      return r;
+    }
+    function mkProd(id,name,units,batchPieces,ingredientCost){
+      const u = units > 0 ? units : 10;
+      const pieces = batchPieces > 0 ? batchPieces : u * 4;
+      const ing = ingredientCost > 0 ? ingredientCost : 0;
+      return {
+        id,
+        name,
+        unitsPerBox:u,
+        batch:{ piecesPerBatch:pieces, wastePercent:0 },
+        costs:{ ingredientCostBatch:ing, extrasCostBatch:0, packagingCostBatch:0 },
+        fees:{ feePercent:0, feeFixed:0 },
+        delivery:{ deliveryCost:0, deliveryPrice:0 },
+        pricing:{
+          pricePerBox:0,
+          targetMarginPercent:0,
+          pricePerPieceOverride:0,
+          boxDiscount:[[0,0],[0,0],[0,0]],
+          pieceDiscount:[[0,0],[0,0],[0,0]]
+        },
+        ingredients:[]
+      };
+    }
+    function load(){
+      try{
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if(raw){
+          const parsed = JSON.parse(raw);
+          if(parsed && Array.isArray(parsed.products)) state = parsed;
+        }
+      }catch(e){console.error(e);} 
+      // Ensure defaults
+      if(!state.products || !state.products.length){
+        const id = "prod-" + Date.now();
+        state.products = [mkProd(id,"Sample Cookies",10)];
+        state.ui = state.ui || {};
+        state.ui.selected = id;
+      }
+      if(!state.ui) state.ui = {};
+      if(!state.ui.selected && state.products[0]) state.ui.selected = state.products[0].id;
+      if(!state.ui.main) state.ui.main = "quote";
+      if(typeof state.ui.fees !== "boolean") state.ui.fees = false;
+      if(typeof state.ui.sQty !== "number") state.ui.sQty = 0;
+      if(typeof state.ui.sPieceQty !== "number") state.ui.sPieceQty = 0;
+      if(typeof state.ui.showSetup !== "boolean") state.ui.showSetup = false;
+      if(!state.ui.mainPanel) state.ui.mainPanel = "startup";
+      if(typeof state.ui.lastPanel === "undefined") state.ui.lastPanel = null;
+      if(typeof state.ui.showRecipeDetail !== "boolean") state.ui.showRecipeDetail = false;
+      if(typeof state.ui.recipeEditMode !== "boolean") state.ui.recipeEditMode = false;
+      if(!Array.isArray(state.orders)) state.orders = [];
+      (state.products || []).forEach(p=>{
+        if(!p.pricing) p.pricing = {};
+        if(!Array.isArray(p.pricing.boxDiscount)) p.pricing.boxDiscount = [[0,0],[0,0],[0,0]];
+        if(!Array.isArray(p.pricing.pieceDiscount)) p.pricing.pieceDiscount = [[0,0],[0,0],[0,0]];
+        if(!Array.isArray(p.ingredients)) p.ingredients = [];
+      });
+    }
+    let saveTimer;
+    function showSaved(){
+      const dot = document.getElementById("save-dot");
+      const text = document.getElementById("save-text");
+      if(!dot || !text) return;
+      dot.classList.add("visible");
+      text.textContent = "Saved";
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(()=>{
+        dot.classList.remove("visible");
+        text.textContent = "All changes saved on this phone";
+      },1600);
+    }
+    function save(show=true){
+      try{
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        if(show) showSaved();
+      }catch(e){console.error(e);}  
+    }
+    function currentProduct(){
+      return state.products.find(p => p.id === state.ui.selected) || null;
+    }
+    function metrics(p){
+      const pieces = p.batch.piecesPerBatch || 0;
+      const waste = p.batch.wastePercent || 0;
+      const u = p.unitsPerBox || 0;
+      const ing = p.costs.ingredientCostBatch || 0;
+      const ex = p.costs.extrasCostBatch || 0;
+      const pack = p.costs.packagingCostBatch || 0;
+      let fp = p.fees.feePercent || 0;
+      let ff = p.fees.feeFixed || 0;
+      let dc = p.delivery.deliveryCost || 0;
+      let dp = p.delivery.deliveryPrice || 0;
+      if(!state.ui.fees){ fp = 0; ff = 0; dc = 0; dp = 0; }
+      const price = p.pricing.pricePerBox || 0;
+      const sell = pieces * (1 - waste / 100);
+      const boxes = u > 0 ? sell / u : 0;
+      const total = ing + ex + pack;
+      const cPiece = sell > 0 ? total / sell : 0;
+      const cBox = u > 0 ? cPiece * u : 0;
+      const feeVar = price * (fp / 100);
+      const dProfit = dp - dc;
+      const net = price - (feeVar + ff) + dProfit;
+      const pBox = net - cBox;
+      const pBatch = pBox * boxes;
+      const m = price > 0 ? (pBox / price) * 100 : 0;
+      return { sell, boxes, cPiece, cBox, net, pBox, pBatch, m };
+    }
+    function priceFromMargin(p,target){
+      const pieces = p.batch.piecesPerBatch || 0;
+      const waste = p.batch.wastePercent || 0;
+      const u = p.unitsPerBox || 0;
+      const ing = p.costs.ingredientCostBatch || 0;
+      const ex = p.costs.extrasCostBatch || 0;
+      const pack = p.costs.packagingCostBatch || 0;
+      let fp = p.fees.feePercent || 0;
+      let ff = p.fees.feeFixed || 0;
+      let dc = p.delivery.deliveryCost || 0;
+      let dp = p.delivery.deliveryPrice || 0;
+      if(!state.ui.fees){ fp = 0; ff = 0; dc = 0; dp = 0; }
+      const m = target / 100;
+      if(!isFinite(m) || m <= 0 || m >= 0.95){
+        return { price:null, error:"Target margin should be between 1% and 94%." };
+      }
+      const sell = pieces * (1 - waste / 100);
+      const total = ing + ex + pack;
+      const cPiece = sell > 0 ? total / sell : 0;
+      const cBox = u > 0 ? cPiece * u : 0;
+      const dProfit = dp - dc;
+      const numerator = ff + cBox - dProfit;
+      const feeFrac = fp / 100;
+      const denominator = 1 - feeFrac - m;
+      if(Math.abs(denominator) < 1e-6){
+        return { price:null, error:"These fees and margin do not allow a valid price. Lower the margin or fees." };
+      }
+      let req = numerator / denominator;
+      if(!isFinite(req) || req <= 0){
+        return { price:null, error:"Could not find a realistic price with this margin. Try a lower margin." };
+      }
+      req = Math.round(req * 100) / 100;
+      return { price:req, error:null };
+    }
+    function updateModeUI(){
+      const main = state.ui.main || "quote";
+      document.body.setAttribute("data-main", main);
+      const qBtn = document.getElementById("mode-quote-btn");
+      const oBtn = document.getElementById("mode-orders-btn");
+      if(qBtn && oBtn){
+        qBtn.classList.toggle("active", main === "quote");
+        oBtn.classList.toggle("active", main === "orders");
+      }
+    }
+    function updateFeesUI(){
+      const t = document.getElementById("include-fees-toggle");
+      const sec = document.getElementById("fees-section");
+      if(t) t.checked = !!state.ui.fees;
+      if(sec) sec.classList.toggle("hidden", !state.ui.fees);
+    }
+    function updateSetupUI(){
+      const adv = document.getElementById("advanced-mode");
+      const btn = document.getElementById("setup-icon-btn");
+      const open = !!state.ui.showSetup;
+      if(adv) adv.classList.toggle("hidden", !open);
+      if(btn) btn.classList.toggle("active", open);
+    }
+    function updateStartupUI(){
+      const last = state.ui.lastPanel;
+      const el = document.getElementById("startup-last-text");
+      if(!el) return;
+      if(last === "recipes") el.textContent = "Last time you used: Recipes";
+      else if(last === "sales") el.textContent = "Last time you used: Sales";
+      else el.textContent = "";
+    }
+    function updatePanelUI(){
+      const panel = state.ui.mainPanel || "startup";
+      document.body.setAttribute("data-panel", panel);
+      updateStartupUI();
+    }
+    function updateResults(){
+      const p = currentProduct();
+      if(!p) return;
+      const m = metrics(p);
+      const setText = (id,v)=>{
+        const el = document.getElementById(id);
+        if(el) el.textContent = v;
+      };
+      // overrideInput update
+      const overrideInput = document.getElementById("price-per-piece-override");
+      if(overrideInput){
+        const override = p.pricing.pricePerPieceOverride || 0;
+        const unitsPerBox = p.unitsPerBox || 0;
+        const pricePerBox = p.pricing.pricePerBox || 0;
+        const autoPiece = (pricePerBox > 0 && unitsPerBox > 0) ? pricePerBox / unitsPerBox : 0;
+        const active = document.activeElement === overrideInput;
+        if(override > 0){
+          if(!active) overrideInput.value = String(override);
+        }else if(!active){
+          overrideInput.value = autoPiece > 0 ? autoPiece.toFixed(2) : "";
+        }
+      }
+      // advanced metrics
+      setText("sellable-pieces-display", m.sell.toFixed(1).replace(/\.0$/,""));
+      setText("boxes-per-batch-display", m.boxes.toFixed(2).replace(/\.00$/,""));
+      setText("metric-boxes-per-batch", m.boxes.toFixed(2).replace(/\.00$/,""));
+      setText("cost-per-piece", money(m.cPiece));
+      setText("cost-per-box", money(m.cBox));
+      setText("net-revenue-per-box", money(m.net));
+      setText("profit-per-box", money(m.pBox));
+      setText("profit-per-batch", money(m.pBatch));
+      setText("margin-percent", percent(m.m));
+      const advProfitBoxEl = document.getElementById("profit-per-box");
+      if(advProfitBoxEl){
+        advProfitBoxEl.classList.remove("positive","negative");
+        if(m.pBox > 0.0001) advProfitBoxEl.classList.add("positive");
+        else if(m.pBox < -0.0001) advProfitBoxEl.classList.add("negative");
+      }
+      setText("simple-target-margin-display", percent(m.m));
+      // quick quote boxes
+      const qtyBoxes = state.ui.sQty || 0;
+      const pricePerBox = p.pricing.pricePerBox || 0;
+      setText("simple-display-price-per-box", money(pricePerBox));
+      const originalBoxTotal  = qtyBoxes * pricePerBox;
+      const originalBoxProfit = qtyBoxes * m.pBox;
+      const boxPct  = qtyBoxes > 0 ? discountRate(qtyBoxes, p.pricing.boxDiscount) : 0;
+      const boxRate = boxPct / 100;
+      let discountedBoxTotal  = originalBoxTotal;
+      let discountedBoxProfit = originalBoxProfit;
+      if(boxPct > 0){
+        const disc = originalBoxTotal * boxRate;
+        discountedBoxTotal  -= disc;
+        discountedBoxProfit -= disc;
+      }
+      const boxTotalOrigEl = document.getElementById("simple-total-price-original");
+      const boxTotalEl     = document.getElementById("simple-total-price");
+      if(boxTotalOrigEl){
+        if(boxPct > 0){
+          boxTotalOrigEl.textContent = money(originalBoxTotal);
+          boxTotalOrigEl.classList.remove("hidden");
+        }else{
+          boxTotalOrigEl.classList.add("hidden");
+        }
+      }
+      if(boxTotalEl){
+        const val = boxPct > 0 ? discountedBoxTotal : originalBoxTotal;
+        boxTotalEl.textContent = money(val);
+        boxTotalEl.classList.toggle("result-discounted", boxPct > 0);
+      }
+      const boxProfitOrigEl = document.getElementById("simple-profit-order-original");
+      const boxProfitEl     = document.getElementById("simple-profit-order");
+      if(boxProfitOrigEl){
+        if(boxPct > 0){
+          boxProfitOrigEl.textContent = money(originalBoxProfit);
+          boxProfitOrigEl.classList.remove("hidden");
+        }else{
+          boxProfitOrigEl.classList.add("hidden");
+        }
+      }
+      if(boxProfitEl){
+        const val = boxPct > 0 ? discountedBoxProfit : originalBoxProfit;
+        boxProfitEl.textContent = money(val);
+        boxProfitEl.classList.remove("positive","negative");
+        if(val > 0.0001) boxProfitEl.classList.add("positive");
+        else if(val < -0.0001) boxProfitEl.classList.add("negative");
+      }
+      const boxPill = document.getElementById("simple-box-discount-pill");
+      if(boxPill){
+        if(boxPct > 0){
+          boxPill.textContent = boxPct.toFixed(1).replace(/\.0$/,"") + "% off";
+          boxPill.classList.remove("hidden");
+        }else{
+          boxPill.classList.add("hidden");
+        }
+      }
+      // quick quote pieces
+      const qtyPieces   = state.ui.sPieceQty || 0;
+      const unitsPerBox = p.unitsPerBox || 0;
+      const autoPricePerPiece = (pricePerBox > 0 && unitsPerBox > 0) ? pricePerBox / unitsPerBox : 0;
+      const overridePiece     = p.pricing.pricePerPieceOverride || 0;
+      const pricePerPiece     = overridePiece > 0 ? overridePiece : autoPricePerPiece;
+      setText("simple-display-price-per-piece", money(pricePerPiece));
+      const profitPerPiece       = pricePerPiece - m.cPiece;
+      const originalPieceTotal   = qtyPieces * pricePerPiece;
+      const originalPieceProfit  = qtyPieces * profitPerPiece;
+      const piecePct  = qtyPieces > 0 ? discountRate(qtyPieces, p.pricing.pieceDiscount) : 0;
+      const pieceRate = piecePct / 100;
+      let discountedPieceTotal  = originalPieceTotal;
+      let discountedPieceProfit = originalPieceProfit;
+      if(piecePct > 0){
+        const disc = originalPieceTotal * pieceRate;
+        discountedPieceTotal  -= disc;
+        discountedPieceProfit -= disc;
+      }
+      const pieceTotalOrigEl = document.getElementById("simple-piece-total-price-original");
+      const pieceTotalEl     = document.getElementById("simple-piece-total-price");
+      if(pieceTotalOrigEl){
+        if(piecePct > 0){
+          pieceTotalOrigEl.textContent = money(originalPieceTotal);
+          pieceTotalOrigEl.classList.remove("hidden");
+        }else{
+          pieceTotalOrigEl.classList.add("hidden");
+        }
+      }
+      if(pieceTotalEl){
+        const val = piecePct > 0 ? discountedPieceTotal : originalPieceTotal;
+        pieceTotalEl.textContent = money(val);
+        pieceTotalEl.classList.toggle("result-discounted", piecePct > 0);
+      }
+      setText("profit-per-piece", money(profitPerPiece));
+      const pieceProfitOrigEl = document.getElementById("simple-piece-profit-original");
+      const pieceProfitEl     = document.getElementById("simple-piece-profit-total");
+      if(pieceProfitOrigEl){
+        if(piecePct > 0){
+          pieceProfitOrigEl.textContent = money(originalPieceProfit);
+          pieceProfitOrigEl.classList.remove("hidden");
+        }else{
+          pieceProfitOrigEl.classList.add("hidden");
+        }
+      }
+      if(pieceProfitEl){
+        const val = piecePct > 0 ? discountedPieceProfit : originalPieceProfit;
+        pieceProfitEl.textContent = money(val);
+        pieceProfitEl.classList.remove("positive","negative");
+        if(val > 0.0001) pieceProfitEl.classList.add("positive");
+        else if(val < -0.0001) pieceProfitEl.classList.add("negative");
+      }
+      const piecePill = document.getElementById("simple-piece-discount-pill");
+      if(piecePill){
+        if(piecePct > 0){
+          piecePill.textContent = piecePct.toFixed(1).replace(/\.0$/,"") + "% off";
+          piecePill.classList.remove("hidden");
+        }else{
+          piecePill.classList.add("hidden");
+        }
+      }
+    }
+    function fillInputs(){
+      const p = currentProduct();
+      if(!p) return;
+      const setVal = (id,v)=>{
+        const el = document.getElementById(id);
+        if(el) el.value = (v === undefined || v === null || v === "") ? "" : String(v);
+      };
+      setVal("pieces-per-batch", p.batch.piecesPerBatch);
+      setVal("units-per-box", p.unitsPerBox);
+      setVal("waste-percent", p.batch.wastePercent);
+      setVal("ingredient-cost", p.costs.ingredientCostBatch);
+      setVal("extras-cost", p.costs.extrasCostBatch);
+      setVal("packaging-cost", p.costs.packagingCostBatch);
+      setVal("fee-percent", p.fees.feePercent);
+      setVal("fee-fixed", p.fees.feeFixed);
+      setVal("delivery-cost", p.delivery.deliveryCost);
+      setVal("delivery-price", p.delivery.deliveryPrice);
+      setVal("price-per-box", p.pricing.pricePerBox);
+      setVal("target-margin", p.pricing.targetMarginPercent);
+      setVal("price-per-piece-override", p.pricing.pricePerPieceOverride > 0 ? p.pricing.pricePerPieceOverride : "");
+      const bd = p.pricing.boxDiscount || [[0,0],[0,0],[0,0]];
+      const pd = p.pricing.pieceDiscount || [[0,0],[0,0],[0,0]];
+      for(let i=1;i<=3;i++){
+        setVal("box-discount-min-"+i,  bd[i-1] ? bd[i-1][0] : "");
+        setVal("box-discount-rate-"+i, bd[i-1] ? bd[i-1][1] : "");
+        setVal("piece-discount-min-"+i,  pd[i-1] ? pd[i-1][0] : "");
+        setVal("piece-discount-rate-"+i, pd[i-1] ? pd[i-1][1] : "");
+      }
+      if(!state.ui.sQty || state.ui.sQty <= 0) state.ui.sQty = 1;
+      setVal("simple-qty-box", state.ui.sQty);
+      setVal("simple-qty-piece", state.ui.sPieceQty || "");
+      updateModeUI();
+      updateFeesUI();
+      updateSetupUI();
+      updateResults();
+    }
+    function bindInputs(){
+      const map = [
+        { id:"pieces-per-batch", path:["batch","piecesPerBatch"] },
+        { id:"units-per-box", path:["unitsPerBox"] },
+        { id:"waste-percent", path:["batch","wastePercent"] },
+        { id:"ingredient-cost", path:["costs","ingredientCostBatch"] },
+        { id:"extras-cost", path:["costs","extrasCostBatch"] },
+        { id:"packaging-cost", path:["costs","packagingCostBatch"] },
+        { id:"fee-percent", path:["fees","feePercent"] },
+        { id:"fee-fixed", path:["fees","feeFixed"] },
+        { id:"delivery-cost", path:["delivery","deliveryCost"] },
+        { id:"delivery-price", path:["delivery","deliveryPrice"] },
+        { id:"price-per-box", path:["pricing","pricePerBox"] },
+        { id:"target-margin", path:["pricing","targetMarginPercent"] },
+        { id:"price-per-piece-override", path:["pricing","pricePerPieceOverride"] }
+      ];
+      map.forEach(({id,path})=>{
+        const el = document.getElementById(id);
+        if(!el) return;
+        el.addEventListener("input",()=>{
+          const p = currentProduct();
+          if(!p) return;
+          const v = num(id);
+          let target = p;
+          for(let i=0;i<path.length-1;i++){
+            const key = path[i];
+            if(!target[key]) target[key] = {};
+            target = target[key];
+          }
+          target[path[path.length-1]] = v;
+          updateResults();
+          save();
+        });
+      });
+      for(let i=1;i<=3;i++){
+        ["box-discount-min-","box-discount-rate-","piece-discount-min-","piece-discount-rate-"].forEach(prefix=>{
+          const id = prefix + i;
+          const el = document.getElementById(id);
+          if(!el) return;
+          el.addEventListener("input",()=>{
+            const p = currentProduct();
+            if(!p) return;
+            if(!p.pricing.boxDiscount) p.pricing.boxDiscount = [[0,0],[0,0],[0,0]];
+            if(!p.pricing.pieceDiscount) p.pricing.pieceDiscount = [[0,0],[0,0],[0,0]];
+            const bd = p.pricing.boxDiscount;
+            const pd = p.pricing.pieceDiscount;
+            bd[i-1][0] = num("box-discount-min-"+i);
+            bd[i-1][1] = num("box-discount-rate-"+i);
+            pd[i-1][0] = num("piece-discount-min-"+i);
+            pd[i-1][1] = num("piece-discount-rate-"+i);
+            updateResults();
+            save(false);
+          });
+        });
+      }
+    }
+    function bindSimpleInputs(){
+      const boxEl = document.getElementById("simple-qty-box");
+      if(boxEl){
+        boxEl.addEventListener("input",()=>{
+          state.ui.sQty = num("simple-qty-box");
+          updateResults();
+          save(false);
+        });
+      }
+      const pieceEl = document.getElementById("simple-qty-piece");
+      if(pieceEl){
+        pieceEl.addEventListener("input",()=>{
+          state.ui.sPieceQty = num("simple-qty-piece");
+          updateResults();
+          save(false);
+        });
+      }
+    }
+    function populateSelect(){
+      const select = document.getElementById("product-select");
+      if(!select) return;
+      select.innerHTML = "";
+      state.products.forEach(p=>{
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.name;
+        if(p.id === state.ui.selected) opt.selected = true;
+        select.appendChild(opt);
+      });
+    }
+    function bindProductControls(){
+      const select = document.getElementById("product-select");
+      const newBtn = document.getElementById("new-product-btn");
+      const renameBtn = document.getElementById("rename-product-btn");
+      const deleteBtn = document.getElementById("delete-product-btn");
+      if(select){
+        select.addEventListener("change",()=>{
+          state.ui.selected = select.value;
+          save(false);
+          fillInputs();
+        });
+      }
+      if(newBtn){
+        newBtn.addEventListener("click",()=>{
+          const name = prompt("Recipe name?");
+          if(!name) return;
+          const unitsStr = prompt("Pieces per box for this recipe?","10");
+          let units = parseFloat((unitsStr || "").replace(",","."));
+          if(!isFinite(units) || units <= 0) units = 10;
+          const batchStr = prompt("Pieces per batch?","40");
+          let batchPieces = parseFloat((batchStr || "").replace(",","."));
+          if(!isFinite(batchPieces) || batchPieces <= 0) batchPieces = units * 4;
+          const ingStr = prompt("Ingredient cost per batch (£)?","0");
+          let ing = parseFloat((ingStr || "").replace(",","."));
+          if(!isFinite(ing) || ing < 0) ing = 0;
+          const id = "prod-" + Date.now();
+          const newP = mkProd(id, name.trim() || "Untitled", units, batchPieces, ing);
+          state.products.push(newP);
+          state.ui.selected = id;
+          populateSelect();
+          fillInputs();
+          save();
+        });
+      }
+      if(renameBtn){
+        renameBtn.addEventListener("click",()=>{
+          const p = currentProduct();
+          if(!p) return;
+          const name = prompt("New recipe name?", p.name);
+          if(!name) return;
+          p.name = name.trim() || p.name;
+          populateSelect();
+          fillInputs();
+          renderRecipesList();
+          renderRecipeDetail();
+          save();
+        });
+      }
+      if(deleteBtn){
+        deleteBtn.addEventListener("click",()=>{
+          const p = currentProduct();
+          if(!p) return;
+          if(!confirm(`Delete "${p.name}"? This cannot be undone.`)) return;
+          state.products = state.products.filter(x => x.id !== p.id);
+          if(!state.products.length){
+            const id = "prod-" + Date.now();
+            state.products.push(mkProd(id,"New Recipe",10));
+            state.ui.selected = id;
+          }else{
+            state.ui.selected = state.products[0].id;
+          }
+          populateSelect();
+          fillInputs();
+          renderRecipesList();
+          renderRecipeDetail();
+          save();
+        });
+      }
+    }
+    function bindModeControls(){
+      const qBtn = document.getElementById("mode-quote-btn");
+      const oBtn = document.getElementById("mode-orders-btn");
+      if(qBtn){
+        qBtn.addEventListener("click",()=>{
+          state.ui.main = "quote";
+          updateModeUI();
+          save(false);
+        });
+      }
+      if(oBtn){
+        oBtn.addEventListener("click",()=>{
+          state.ui.main = "orders";
+          updateModeUI();
+          save(false);
+        });
+      }
+    }
+    function bindFeesToggle(){
+      const t = document.getElementById("include-fees-toggle");
+      if(t){
+        t.addEventListener("change",()=>{
+          state.ui.fees = !!t.checked;
+          updateFeesUI();
+          updateResults();
+          save();
+        });
+      }
+    }
+    function bindMarginButton(){
+      const btn = document.getElementById("apply-target-margin");
+      const errEl = document.getElementById("margin-error");
+      if(!btn) return;
+      btn.addEventListener("click",()=>{
+        const p = currentProduct();
+        if(!p) return;
+        if(errEl){ errEl.style.display = "none"; errEl.textContent = ""; }
+        const target = p.pricing.targetMarginPercent || num("target-margin");
+        if(!target || target <= 0){
+          if(errEl){
+            errEl.textContent = "Enter a target margin first.";
+            errEl.style.display = "block";
+          }
+          return;
+        }
+        const { price, error } = priceFromMargin(p,target);
+        if(error || price === null){
+          if(errEl){
+            errEl.textContent = error || "Could not compute price.";
+            errEl.style.display = "block";
+          }
+          return;
+        }
+        p.pricing.pricePerBox = price;
+        const priceInput = document.getElementById("price-per-box");
+        if(priceInput) priceInput.value = String(price);
+        updateResults();
+        save();
+      });
+    }
+    function bindSetupToggle(){
+      const btn = document.getElementById("setup-icon-btn");
+      if(!btn) return;
+      btn.addEventListener("click",()=>{
+        state.ui.showSetup = !state.ui.showSetup;
+        updateSetupUI();
+        save(false);
+      });
+    }
+    function renderOrders(){
+      const list = document.getElementById("orders-list");
+      if(!list) return;
+      list.innerHTML = "";
+      const orders = state.orders || [];
+      if(!orders.length){
+        const empty = document.createElement("div");
+        empty.className = "orders-empty";
+        empty.textContent = "No orders yet. Use “Save as order” or “Add order”.";
+        list.appendChild(empty);
+        return;
+      }
+      const sorted = orders.slice().sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+      const statuses = {
+        pending:{label:"Pending", cls:"order-status-pending"},
+        paid:{label:"Paid", cls:"order-status-paid"},
+        completed:{label:"Completed", cls:"order-status-completed"}
+      };
+      sorted.forEach(order=>{
+        const card = document.createElement("div");
+        card.className = "order-card";
+        card.dataset.id = order.id;
+        const main = document.createElement("div");
+        const title = document.createElement("div");
+        title.className = "order-title";
+        const customer = order.customer && order.customer.trim() ? order.customer.trim() : "No name";
+        const recipe = order.recipeName || (order.description || "Order");
+        title.textContent = customer + " · " + recipe;
+        const meta = document.createElement("div");
+        meta.className = "order-meta";
+        const parts = [];
+        if(order.qtyBoxes) parts.push(order.qtyBoxes + " boxes");
+        if(order.qtyPieces) parts.push(order.qtyPieces + " pieces");
+        if(order.description && !order.recipeName) parts.push(order.description);
+        parts.push(money(order.total || 0));
+        meta.textContent = parts.join(" · ");
+        main.appendChild(title);
+        main.appendChild(meta);
+        const actions = document.createElement("div");
+        actions.className = "order-actions";
+        const statusBtn = document.createElement("button");
+        statusBtn.type = "button";
+        statusBtn.className = "order-status-pill";
+        const stKey = order.status || "pending";
+        const def = statuses[stKey] || statuses.pending;
+        statusBtn.classList.add(def.cls);
+        statusBtn.textContent = def.label;
+        statusBtn.addEventListener("click",()=>{
+          const keys = ["pending","paid","completed"];
+          let idx = keys.indexOf(order.status);
+          if(idx === -1) idx = 0;
+          order.status = keys[(idx+1)%keys.length];
+          save(false);
+          renderOrders();
+        });
+        const qrBtn = document.createElement("button");
+        qrBtn.type = "button";
+        qrBtn.className = "order-qr-btn";
+        qrBtn.textContent = "Show QR";
+        qrBtn.addEventListener("click",()=>{
+          if(typeof window.showPaymentQr === "function") window.showPaymentQr();
+        });
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "order-delete-btn";
+        delBtn.textContent = "×";
+        delBtn.addEventListener("click",()=>{
+          if(!confirm("Delete this order?")) return;
+          const idx = state.orders.findIndex(o => o.id === order.id);
+          if(idx >= 0) state.orders.splice(idx,1);
+          save();
+          renderOrders();
+        });
+        actions.appendChild(statusBtn);
+        actions.appendChild(qrBtn);
+        actions.appendChild(delBtn);
+        card.appendChild(main);
+        card.appendChild(actions);
+        list.appendChild(card);
+      });
+    }
+    function bindSaveOrderButton(){
+      const btn = document.getElementById("save-order-btn");
+      if(!btn) return;
+      btn.addEventListener("click",()=>{
+        const p = currentProduct();
+        if(!p) return;
+        const qtyBoxes = state.ui.sQty || 0;
+        const qtyPieces = state.ui.sPieceQty || 0;
+        if(!qtyBoxes && !qtyPieces){
+          alert("Set boxes or pieces before saving an order.");
+          return;
+        }
+        const name = prompt("Customer name?");
+        const customer = (name || "").trim();
+        const m = metrics(p);
+        const pricePerBox = p.pricing.pricePerBox || 0;
+        const unitsPerBox = p.unitsPerBox || 0;
+        const overridePiece = p.pricing.pricePerPieceOverride || 0;
+        const autoPricePerPiece = (pricePerBox > 0 && unitsPerBox > 0) ? pricePerBox / unitsPerBox : 0;
+        const pricePerPiece = overridePiece > 0 ? overridePiece : autoPricePerPiece;
+        const boxPct = qtyBoxes > 0 ? discountRate(qtyBoxes, p.pricing.boxDiscount) : 0;
+        const piecePct = qtyPieces > 0 ? discountRate(qtyPieces, p.pricing.pieceDiscount) : 0;
+        const boxTotalOriginal = qtyBoxes * pricePerBox;
+        const pieceTotalOriginal = qtyPieces * pricePerPiece;
+        const boxTotalFinal = boxTotalOriginal * (1 - boxPct/100);
+        const pieceTotalFinal = pieceTotalOriginal * (1 - piecePct/100);
+        const total = boxTotalFinal + pieceTotalFinal;
+        const order = {
+          id: "order-" + Date.now(),
+          recipeId: p.id,
+          recipeName: p.name,
+          customer: customer || "",
+          qtyBoxes,
+          qtyPieces,
+          total,
+          boxDiscountPercent: boxPct,
+          pieceDiscountPercent: piecePct,
+          marginPercent: m.m,
+          createdAt: Date.now(),
+          status: "pending",
+          manual:false
+        };
+        if(!Array.isArray(state.orders)) state.orders = [];
+        state.orders.push(order);
+        save();
+        renderOrders();
+        alert("Order saved in Orders tab.");
+      });
+    }
+    function bindAddOrderManualButton(){
+      const btn = document.getElementById("add-order-manual-btn");
+      if(!btn) return;
+      btn.addEventListener("click",()=>{
+        const name = prompt("Customer name?");
+        if(name === null) return;
+        const desc = prompt("Order description (e.g. Brownies · 3 boxes)?") || "";
+        const totalStr = prompt("Total price for this order (£)?","0");
+        if(totalStr === null) return;
+        let total = parseFloat((totalStr || "0").replace(",","."));
+        if(!isFinite(total) || total < 0) total = 0;
+        const order = {
+          id: "order-" + Date.now(),
+          recipeId: null,
+          recipeName: "",
+          description: desc.trim(),
+          customer: (name || "").trim(),
+          qtyBoxes:0,
+          qtyPieces:0,
+          total,
+          boxDiscountPercent:0,
+          pieceDiscountPercent:0,
+          marginPercent:0,
+          createdAt: Date.now(),
+          status:"pending",
+          manual:true
+        };
+        if(!Array.isArray(state.orders)) state.orders = [];
+        state.orders.push(order);
+        save();
+        renderOrders();
+      });
+    }
+    function renderRecipesList(){
+      const list = document.getElementById("recipes-list");
+      if(!list) return;
+      list.innerHTML = "";
+      const products = state.products || [];
+      if(!products.length){
+        const empty = document.createElement("div");
+        empty.className = "orders-empty";
+        empty.textContent = "No recipes yet. Use “New recipe”.";
+        list.appendChild(empty);
+        return;
+      }
+      products.forEach(p=>{
+        const card = document.createElement("div");
+        card.className = "recipe-card";
+        card.dataset.id = p.id;
+        const main = document.createElement("div");
+        main.className = "recipe-main";
+        const title = document.createElement("div");
+        title.className = "recipe-title";
+        title.textContent = p.name || "Untitled";
+        const meta = document.createElement("div");
+        meta.className = "recipe-meta";
+        const pieces = p.batch && p.batch.piecesPerBatch ? p.batch.piecesPerBatch : 0;
+        const units = p.unitsPerBox || 0;
+        const ingCount = Array.isArray(p.ingredients) ? p.ingredients.length : 0;
+        const parts = [];
+        if(pieces) parts.push(pieces + " pcs / batch");
+        if(units) parts.push(units + " pcs / box");
+        if(ingCount) parts.push(ingCount + " ingredients");
+        meta.textContent = parts.join(" · ");
+        main.appendChild(title);
+        main.appendChild(meta);
+        const pill = document.createElement("div");
+        pill.className = "recipe-metric-pill";
+        pill.textContent = "Open";
+        if(p.id === state.ui.selected && state.ui.showRecipeDetail) card.style.borderColor = "rgba(249,115,22,.85)";
+        card.addEventListener("click",()=>{
+          state.ui.selected = p.id;
+          state.ui.showRecipeDetail = true;
+          state.ui.recipeEditMode = false;
+          save(false);
+          populateSelect();
+          fillInputs();
+          renderRecipesList();
+          renderRecipeDetail();
+        });
+        card.appendChild(main);
+        card.appendChild(pill);
+        list.appendChild(card);
+      });
+    }
+    function renderRecipeDetail(){
+      const section = document.getElementById("recipe-detail-section");
+      if(!section) return;
+      const p = currentProduct();
+      if(!p || !state.ui.showRecipeDetail){
+        section.classList.add("hidden");
+        return;
+      }
+      section.classList.remove("hidden");
+      const titleEl = document.getElementById("recipe-detail-title");
+      if(titleEl) titleEl.textContent = p.name || "Untitled";
+      // update edit toggle button label
+      const toggleBtn = document.getElementById("recipe-edit-toggle-btn");
+      if(toggleBtn){
+        toggleBtn.textContent = state.ui.recipeEditMode ? "Done" : "Edit recipe";
+      }
+      // containers
+      const viewContainer = document.getElementById("recipe-detail-view");
+      const editContainer = document.getElementById("recipe-detail-edit");
+      // clear containers
+      if(viewContainer) viewContainer.innerHTML = "";
+      if(editContainer) editContainer.innerHTML = "";
+      if(!state.ui.recipeEditMode){
+        // view mode
+        if(viewContainer){
+          const summary = document.createElement("div");
+          summary.className = "recipe-view-summary";
+          const parts = [];
+          if(p.batch && p.batch.piecesPerBatch) parts.push(p.batch.piecesPerBatch + " pcs per batch");
+          if(p.unitsPerBox) parts.push(p.unitsPerBox + " pcs per box");
+          if(p.batch && p.batch.wastePercent) parts.push(p.batch.wastePercent + "% waste");
+          summary.textContent = parts.join(" · ");
+          viewContainer.appendChild(summary);
+          const ingredWrap = document.createElement("div");
+          ingredWrap.className = "recipe-view-ingredients";
+          const heading = document.createElement("div");
+          heading.style.fontWeight = "600";
+          heading.style.marginBottom = ".3rem";
+          heading.textContent = "Ingredients";
+          ingredWrap.appendChild(heading);
+          const ul = document.createElement("ul");
+          if(Array.isArray(p.ingredients) && p.ingredients.length){
+            p.ingredients.forEach(ing=>{
+              const li = document.createElement("li");
+              let line = "";
+              if(ing.amount !== undefined && ing.amount !== "" && ing.amount !== null && ing.unit){
+                line += ing.amount + " " + ing.unit + " ";
+              }else if(ing.amount !== undefined && ing.amount !== "" && ing.amount !== null){
+                line += ing.amount + " ";
+              }
+              line += ing.name || "";
+              if(ing.note){ line += " (" + ing.note + ")"; }
+              li.textContent = line.trim();
+              ul.appendChild(li);
+            });
+          }else{
+            const li = document.createElement("li");
+            li.textContent = "No ingredients yet.";
+            ul.appendChild(li);
+          }
+          ingredWrap.appendChild(ul);
+          viewContainer.appendChild(ingredWrap);
+        }
+        if(editContainer) editContainer.classList.add("hidden");
+      }else{
+        // edit mode
+        if(editContainer) editContainer.classList.remove("hidden");
+        // build editable fields
+        const inline = document.createElement("div");
+        inline.className = "inline-inputs";
+        const row1 = document.createElement("div");
+        row1.className = "field-row";
+        const label1 = document.createElement("label");
+        label1.setAttribute("for","recipe-pieces-per-batch");
+        label1.textContent = "Pieces per batch";
+        const input1 = document.createElement("input");
+        input1.id = "recipe-pieces-per-batch";
+        input1.type = "number";
+        input1.min = "0";
+        input1.inputMode = "decimal";
+        row1.appendChild(label1);
+        row1.appendChild(input1);
+        const row2 = document.createElement("div");
+        row2.className = "field-row";
+        const label2 = document.createElement("label");
+        label2.setAttribute("for","recipe-units-per-box");
+        label2.textContent = "Pieces per box";
+        const input2 = document.createElement("input");
+        input2.id = "recipe-units-per-box";
+        input2.type = "number";
+        input2.min = "1";
+        input2.inputMode = "decimal";
+        row2.appendChild(label2);
+        row2.appendChild(input2);
+        inline.appendChild(row1);
+        inline.appendChild(row2);
+        editContainer.appendChild(inline);
+        const wasteRow = document.createElement("div");
+        wasteRow.className = "field-row";
+        const wasteLabel = document.createElement("label");
+        wasteLabel.setAttribute("for","recipe-waste-percent");
+        wasteLabel.textContent = "Waste (%)";
+        const wasteInput = document.createElement("input");
+        wasteInput.id = "recipe-waste-percent";
+        wasteInput.type = "number";
+        wasteInput.min = "0";
+        wasteInput.max = "100";
+        wasteInput.inputMode = "decimal";
+        wasteRow.appendChild(wasteLabel);
+        wasteRow.appendChild(wasteInput);
+        editContainer.appendChild(wasteRow);
+        // ingredients list wrapper
+        const ingrRow = document.createElement("div");
+        ingrRow.className = "field-row";
+        const ingrLabel = document.createElement("label");
+        ingrLabel.textContent = "Ingredients";
+        ingrRow.appendChild(ingrLabel);
+        const listEl = document.createElement("div");
+        listEl.id = "ingredients-list";
+        listEl.className = "ingredients-list";
+        ingrRow.appendChild(listEl);
+        const addIngrRow = document.createElement("div");
+        addIngrRow.className = "add-ingredient-row";
+        const addBtn = document.createElement("button");
+        addBtn.id = "add-ingredient-btn";
+        addBtn.type = "button";
+        addBtn.className = "add-order-bubble";
+        addBtn.textContent = "+ Add ingredient";
+        addIngrRow.appendChild(addBtn);
+        ingrRow.appendChild(addIngrRow);
+        editContainer.appendChild(ingrRow);
+        // set values
+        input1.value = p.batch.piecesPerBatch || "";
+        input2.value = p.unitsPerBox || "";
+        wasteInput.value = p.batch.wastePercent || "";
+        // render ingredient rows
+        if(!Array.isArray(p.ingredients)) p.ingredients = [];
+        function renderIngredientRows(){
+          listEl.innerHTML = "";
+          p.ingredients.forEach((ing,index)=>{
+            const row = document.createElement("div");
+            row.className = "ingredient-row";
+            const mainRow = document.createElement("div");
+            mainRow.className = "ingredient-main-row";
+            const nameInput = document.createElement("input");
+            nameInput.type = "text";
+            nameInput.placeholder = "Ingredient";
+            nameInput.value = ing.name || "";
+            nameInput.addEventListener("input",()=>{
+              ing.name = nameInput.value;
+              save(false);
+            });
+            const amountInput = document.createElement("input");
+            amountInput.type = "number";
+            amountInput.inputMode = "decimal";
+            amountInput.placeholder = "Amount";
+            amountInput.value = (ing.amount !== undefined && ing.amount !== null && ing.amount !== "") ? ing.amount : "";
+            amountInput.addEventListener("input",()=>{
+              const v = parseFloat((amountInput.value || "").replace(",","."));
+              ing.amount = isNaN(v) ? "" : v;
+              save(false);
+            });
+            const unitSelect = document.createElement("select");
+            const unitsList = ["", "g", "kg", "ml", "l", "tsp", "tbsp", "pcs"];
+            unitsList.forEach(u=>{
+              const opt = document.createElement("option");
+              opt.value = u;
+              opt.textContent = u || "Unit";
+              if(ing.unit === u) opt.selected = true;
+              unitSelect.appendChild(opt);
+            });
+            unitSelect.addEventListener("change",()=>{
+              ing.unit = unitSelect.value;
+              save(false);
+            });
+            const delBtn = document.createElement("button");
+            delBtn.type = "button";
+            delBtn.className = "ingredient-delete-btn";
+            delBtn.textContent = "×";
+            delBtn.addEventListener("click",()=>{
+              p.ingredients.splice(index,1);
+              save();
+              renderIngredientRows();
+              renderRecipesList();
+            });
+            mainRow.appendChild(nameInput);
+            mainRow.appendChild(amountInput);
+            mainRow.appendChild(unitSelect);
+            mainRow.appendChild(delBtn);
+            row.appendChild(mainRow);
+            const noteInput = document.createElement("input");
+            noteInput.type = "text";
+            noteInput.className = "ingredient-note";
+            noteInput.placeholder = "Note (optional)";
+            noteInput.value = ing.note || "";
+            noteInput.addEventListener("input",()=>{
+              ing.note = noteInput.value;
+              save(false);
+            });
+            row.appendChild(noteInput);
+            listEl.appendChild(row);
+          });
+        }
+        renderIngredientRows();
+        // attach listeners for inputs in edit mode
+        [input1,input2,wasteInput].forEach((inp,idx)=>{
+          const pathMap = [ ["batch","piecesPerBatch"], ["unitsPerBox"], ["batch","wastePercent"] ];
+          inp.addEventListener("input",()=>{
+            const raw = inp.value || "";
+            const parsed = parseFloat(raw.replace(",","."));
+            const v = isNaN(parsed) ? 0 : parsed;
+            let target = p;
+            const path = pathMap[idx];
+            for(let i=0;i<path.length-1;i++){
+              const key = path[i];
+              if(!target[key]) target[key] = {};
+              target = target[key];
+            }
+            target[path[path.length-1]] = v;
+            fillInputs();
+            updateResults();
+            save(false);
+          });
+        });
+        addBtn.addEventListener("click",()=>{
+          if(!Array.isArray(p.ingredients)) p.ingredients = [];
+          p.ingredients.push({name:"",amount:"",unit:"",note:""});
+          save(false);
+          renderIngredientRows();
+          renderRecipesList();
+        });
+      }
+    }
+    function bindRecipesPanelButtons(){
+      const backBtn = document.getElementById("recipes-back-btn");
+      if(backBtn){
+        backBtn.addEventListener("click",()=>{
+          state.ui.showRecipeDetail = false;
+          state.ui.recipeEditMode = false;
+          save(false);
+          renderRecipeDetail();
+          renderRecipesList();
+        });
+      }
+      const renameBtn = document.getElementById("recipe-rename-btn");
+      if(renameBtn){
+        renameBtn.addEventListener("click",()=>{
+          const p = currentProduct();
+          if(!p) return;
+          const name = prompt("New recipe name?", p.name || "");
+          if(!name) return;
+          p.name = name.trim() || p.name;
+          populateSelect();
+          fillInputs();
+          renderRecipesList();
+          renderRecipeDetail();
+          save();
+        });
+      }
+      const toggleEditBtn = document.getElementById("recipe-edit-toggle-btn");
+      if(toggleEditBtn){
+        toggleEditBtn.addEventListener("click",()=>{
+          state.ui.recipeEditMode = !state.ui.recipeEditMode;
+          save(false);
+          renderRecipeDetail();
+        });
+      }
+      const openSalesBtn = document.getElementById("recipe-open-sales-btn");
+      if(openSalesBtn){
+        openSalesBtn.addEventListener("click",()=>{
+          state.ui.mainPanel = "sales";
+          state.ui.lastPanel = "sales";
+          updatePanelUI();
+          save(false);
+        });
+      }
+      const goSalesBtn = document.getElementById("recipes-go-sales-btn");
+      if(goSalesBtn){
+        goSalesBtn.addEventListener("click",()=>{
+          state.ui.mainPanel = "sales";
+          state.ui.lastPanel = "sales";
+          updatePanelUI();
+          save(false);
+        });
+      }
+      const addRecipeBtn = document.getElementById("add-recipe-btn");
+      if(addRecipeBtn){
+        addRecipeBtn.addEventListener("click",()=>{
+          const name = prompt("Recipe name?");
+          if(!name) return;
+          const unitsStr = prompt("Pieces per box for this recipe?","10");
+          let units = parseFloat((unitsStr || "").replace(",","."));
+          if(!isFinite(units) || units <= 0) units = 10;
+          const batchStr = prompt("Pieces per batch?","40");
+          let batchPieces = parseFloat((batchStr || "").replace(",","."));
+          if(!isFinite(batchPieces) || batchPieces <= 0) batchPieces = units * 4;
+          const ingStr = prompt("Ingredient cost per batch (£)?","0");
+          let ingCost = parseFloat((ingStr || "").replace(",","."));
+          if(!isFinite(ingCost) || ingCost < 0) ingCost = 0;
+          const id = "prod-" + Date.now();
+          const newP = mkProd(id, name.trim() || "Untitled", units, batchPieces, ingCost);
+          state.products.push(newP);
+          state.ui.selected = id;
+          state.ui.showRecipeDetail = true;
+          state.ui.recipeEditMode = false;
+          populateSelect();
+          fillInputs();
+          renderRecipesList();
+          renderRecipeDetail();
+          save();
+        });
+      }
+      const headerBtn = document.getElementById("header-recipes-btn");
+      if(headerBtn){
+        headerBtn.addEventListener("click",()=>{
+          state.ui.mainPanel = "recipes";
+          state.ui.lastPanel = "recipes";
+          updatePanelUI();
+          save(false);
+        });
+      }
+      const startupRecipesBtn = document.getElementById("startup-recipes-btn");
+      if(startupRecipesBtn){
+        startupRecipesBtn.addEventListener("click",()=>{
+          state.ui.mainPanel = "recipes";
+          state.ui.lastPanel = "recipes";
+          updatePanelUI();
+          save(false);
+        });
+      }
+      const startupSalesBtn = document.getElementById("startup-sales-btn");
+      if(startupSalesBtn){
+        startupSalesBtn.addEventListener("click",()=>{
+          state.ui.mainPanel = "sales";
+          state.ui.lastPanel = "sales";
+          updatePanelUI();
+          save(false);
+        });
+      }
+    }
+    function initQrOverlay(){
+      const overlay = document.getElementById("qr-overlay");
+      const closeBtn = document.getElementById("qr-close-btn");
+      if(!overlay) return;
+      function hide(){ overlay.classList.add("hidden"); }
+      if(closeBtn) closeBtn.addEventListener("click", hide);
+      overlay.addEventListener("click", e=>{ if(e.target === overlay) hide(); });
+      window.showPaymentQr = function(){ overlay.classList.remove("hidden"); };
+    }
+    function init(){
+      load();
+      populateSelect();
+      bindProductControls();
+      bindInputs();
+      bindSimpleInputs();
+      bindModeControls();
+      bindFeesToggle();
+      bindMarginButton();
+      bindSetupToggle();
+      bindSaveOrderButton();
+      bindAddOrderManualButton();
+      bindRecipesPanelButtons();
+      fillInputs();
+      renderOrders();
+      renderRecipesList();
+      renderRecipeDetail();
+      updatePanelUI();
+      initQrOverlay();
+    }
+    document.addEventListener("DOMContentLoaded", init);
+  })();
+  </script>
+
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js').catch(function (err) {
+          console.error('Service worker registration failed:', err);
+        });
+      });
+    }
+  </script>
+
+</body>
+</html>
